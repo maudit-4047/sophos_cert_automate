@@ -239,20 +239,48 @@ class SophosClient:
         return target_dir
 
     def trigger_bak_backup(
-        self, encryption_password: str, prefix: str = "API_PreChange", dry_run: bool = False
+        self,
+        encryption_password: str,
+        prefix: str = "API_PreChange",
+        mode: str = "Local",
+        ftp_server: str = "",
+        ftp_user: str = "",
+        ftp_pass: str = "",
+        ftp_path: str = "/",
+        email: str = "",
+        dry_run: bool = False,
     ) -> str:
-        """Trigger an immediate local .bak backup on SFOS via <BackupRestore_Now>."""
+        """Trigger an immediate .bak backup on SFOS via <BackupRestore_Now> (Local, FTP, or Mail)."""
         if len(encryption_password) < 8:
             raise SophosAPIError("Backup encryption password must be at least 8 characters.")
+        if mode not in {"Local", "FTP", "Mail"}:
+            raise SophosAPIError("Backup mode must be 'Local', 'FTP', or 'Mail'.")
+        if mode == "FTP" and not ftp_server:
+            raise SophosAPIError("--ftp-server is required when --mode FTP.")
+        if mode == "Mail" and not email:
+            raise SophosAPIError("--email is required when --mode Mail.")
+
         if dry_run:
-            return f"[DRY-RUN] Would trigger local .bak backup with prefix '{prefix}'"
+            return f"[DRY-RUN] Would trigger {mode} .bak backup with prefix '{prefix}'"
+
+        extra_tags = ""
+        if mode == "FTP":
+            extra_tags = (
+                f"<FTPServer>{xml_escape(ftp_server)}</FTPServer>"
+                f"<Username>{xml_escape(ftp_user)}</Username>"
+                f"<Password>{xml_escape(ftp_pass)}</Password>"
+                f"<FtpPath>{xml_escape(ftp_path)}</FtpPath>"
+            )
+        elif mode == "Mail":
+            extra_tags = f"<EmailAddress>{xml_escape(email)}</EmailAddress>"
 
         body = (
             "<Set>"
             "<BackupRestore_Now>"
             "<ScheduleBackup>"
-            "<BackupMode>Local</BackupMode>"
+            f"<BackupMode>{mode}</BackupMode>"
             f"<BackupPrefix>{xml_escape(prefix[:32])}</BackupPrefix>"
+            f"{extra_tags}"
             "<BackupFrequency>Never</BackupFrequency>"
             f"<EncryptionPassword>{xml_escape(encryption_password)}</EncryptionPassword>"
             "</ScheduleBackup>"
@@ -265,7 +293,7 @@ class SophosClient:
         msg = status.text if status is not None else ET.tostring(root, encoding="unicode")
         if code != "200":
             raise SophosAPIError(f"Backup trigger failed (code={code}): {msg}")
-        return f"Triggered local .bak backup ('{prefix}'): {msg}"
+        return f"Triggered {mode} .bak backup ('{prefix}'): {msg}"
 
     def get_certificates(self, raw: bool = False) -> list[dict[str, str]] | str:
         """List all certificates currently stored on the Sophos firewall."""
@@ -653,9 +681,15 @@ def main() -> int:
     bak_p = sub.add_parser("backup-config", help="Save timestamped XML + JSON config backup before changes")
     bak_p.add_argument("--out", default="backups", help="Base directory for backups")
 
-    tbak_p = sub.add_parser("trigger-bak", help="Trigger an immediate local .bak backup on SFOS")
+    tbak_p = sub.add_parser("trigger-bak", help="Trigger an immediate .bak backup on SFOS (Local, FTP, or Mail)")
     tbak_p.add_argument("--bak-pass", required=True, help="Encryption password for the .bak file (min 8 chars)")
     tbak_p.add_argument("--prefix", default="API_PreChange", help="Backup filename prefix (max 32 chars)")
+    tbak_p.add_argument("--mode", choices=["Local", "FTP", "Mail"], default="Local", help="Backup destination mode")
+    tbak_p.add_argument("--ftp-server", default="", help="FTP server IP/hostname (for --mode FTP)")
+    tbak_p.add_argument("--ftp-user", default="", help="FTP username")
+    tbak_p.add_argument("--ftp-pass", default="", help="FTP password")
+    tbak_p.add_argument("--ftp-path", default="/", help="Remote FTP directory path")
+    tbak_p.add_argument("--email", default="", help="Destination email address (for --mode Mail)")
     tbak_p.add_argument("--dry-run", action="store_true", help="Print action without calling SFOS")
 
     rebind_p = sub.add_parser("rebind-waf-cert", help="Switch a WAF rule to an already-uploaded cert (instant rollback)")
@@ -755,7 +789,18 @@ def main() -> int:
         return 0
 
     if args.cmd == "trigger-bak":
-        print(f"{GREEN}{client.trigger_bak_backup(args.bak_pass, prefix=args.prefix, dry_run=args.dry_run)}{RESET}")
+        msg = client.trigger_bak_backup(
+            args.bak_pass,
+            prefix=args.prefix,
+            mode=args.mode,
+            ftp_server=args.ftp_server,
+            ftp_user=args.ftp_user,
+            ftp_pass=args.ftp_pass,
+            ftp_path=args.ftp_path,
+            email=args.email,
+            dry_run=args.dry_run,
+        )
+        print(f"{GREEN}{msg}{RESET}")
         return 0
 
     if args.cmd == "rebind-waf-cert":
