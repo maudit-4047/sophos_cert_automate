@@ -1,0 +1,7 @@
+.env
+.venv/
+test_certs/
+backups/
+sync_state.json
+__pycache__/
+*.pyc
