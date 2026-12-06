@@ -38,3 +38,6 @@
 
 ### 9. Real Production Let's Encrypt (`acme-v02`) + Cloudflare DNS-01 → SFOS WAF Verified
 - **Verified:** Issued a live Let's Encrypt certificate (`waf-test.netnuke.com.au`) via `win-acme` + Cloudflare DNS-01 (zero inbound Port 80), ran `backup-config`, extracted `Leaf + Intermediate` (excluding self-signed root) from `.pfx`, and rotated `Lab-WAF-Test` to `le_prod_20261206` (`Configuration applied successfully.`).
+
+### 10. Automated `.bak` Appliance Backup Trigger Verified (`trigger-bak`)
+- **Verified:** `trigger-bak --bak-pass ...` triggered an immediate encrypted local `.bak` backup on SFOS `22.0.3 MR-3` via `<BackupRestore_Now>` (`Configuration applied successfully.`).

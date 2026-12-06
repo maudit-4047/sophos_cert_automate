@@ -238,6 +238,35 @@ class SophosClient:
                 (target_dir / f"{entity}.error.txt").write_text(str(exc), encoding="utf-8")
         return target_dir
 
+    def trigger_bak_backup(
+        self, encryption_password: str, prefix: str = "API_PreChange", dry_run: bool = False
+    ) -> str:
+        """Trigger an immediate local .bak backup on SFOS via <BackupRestore_Now>."""
+        if len(encryption_password) < 8:
+            raise SophosAPIError("Backup encryption password must be at least 8 characters.")
+        if dry_run:
+            return f"[DRY-RUN] Would trigger local .bak backup with prefix '{prefix}'"
+
+        body = (
+            "<Set>"
+            "<BackupRestore_Now>"
+            "<ScheduleBackup>"
+            "<BackupMode>Local</BackupMode>"
+            f"<BackupPrefix>{xml_escape(prefix[:32])}</BackupPrefix>"
+            "<BackupFrequency>Never</BackupFrequency>"
+            f"<EncryptionPassword>{xml_escape(encryption_password)}</EncryptionPassword>"
+            "</ScheduleBackup>"
+            "</BackupRestore_Now>"
+            "</Set>"
+        )
+        root = self.send_xml(body)
+        status = root.find(".//Status")
+        code = status.attrib.get("code", "") if status is not None else ""
+        msg = status.text if status is not None else ET.tostring(root, encoding="unicode")
+        if code != "200":
+            raise SophosAPIError(f"Backup trigger failed (code={code}): {msg}")
+        return f"Triggered local .bak backup ('{prefix}'): {msg}"
+
     def get_certificates(self, raw: bool = False) -> list[dict[str, str]] | str:
         """List all certificates currently stored on the Sophos firewall."""
         root = self.send_xml("<Get><Certificate/></Get>")
@@ -624,6 +653,11 @@ def main() -> int:
     bak_p = sub.add_parser("backup-config", help="Save timestamped XML + JSON config backup before changes")
     bak_p.add_argument("--out", default="backups", help="Base directory for backups")
 
+    tbak_p = sub.add_parser("trigger-bak", help="Trigger an immediate local .bak backup on SFOS")
+    tbak_p.add_argument("--bak-pass", required=True, help="Encryption password for the .bak file (min 8 chars)")
+    tbak_p.add_argument("--prefix", default="API_PreChange", help="Backup filename prefix (max 32 chars)")
+    tbak_p.add_argument("--dry-run", action="store_true", help="Print action without calling SFOS")
+
     rebind_p = sub.add_parser("rebind-waf-cert", help="Switch a WAF rule to an already-uploaded cert (instant rollback)")
     rebind_p.add_argument("--rule", required=True, help="Exact WAF FirewallRule name")
     rebind_p.add_argument("--name", required=True, help="Existing certificate name on SFOS")
@@ -718,6 +752,10 @@ def main() -> int:
     if args.cmd == "backup-config":
         bak_dir = client.backup_config(Path(args.out))
         print(f"{GREEN}Saved config snapshot to: {bak_dir}{RESET}")
+        return 0
+
+    if args.cmd == "trigger-bak":
+        print(f"{GREEN}{client.trigger_bak_backup(args.bak_pass, prefix=args.prefix, dry_run=args.dry_run)}{RESET}")
         return 0
 
     if args.cmd == "rebind-waf-cert":
